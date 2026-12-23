@@ -44,12 +44,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       {/* Mobile Header */}
       <div className="fixed left-0 right-0 top-0 z-40 flex h-16 items-center justify-between border-b border-zinc-800/80 bg-[#141418]/95 px-4 backdrop-blur-md lg:hidden">
         <Link href="/" className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#E50914]">
-            <Tv className="h-5 w-5 text-white" />
-          </div>
-          <span className="text-lg font-black tracking-wider">
-            LAUCH <span className="text-[#E50914]">BOX FLIX</span>
-          </span>
+          <img src="/logo.png" alt="LAUCH BOX FLIX" className="h-9 w-auto object-contain" />
         </Link>
         <button
           onClick={() => setMobileOpen(!mobileOpen)}
@@ -66,13 +61,8 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="flex h-16 items-center gap-3 border-b border-zinc-800/80 px-6">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#E50914] shadow-md shadow-[#E50914]/30">
-            <Tv className="h-5 w-5 text-white" />
-          </div>
-          <span className="text-base font-black tracking-wider">
-            LAUCH <span className="text-[#E50914]">BOX FLIX</span>
-          </span>
+        <div className="flex h-16 items-center justify-center border-b border-zinc-800/80 px-6">
+          <img src="/logo.png" alt="LAUCH BOX FLIX" className="h-10 w-auto object-contain" />
         </div>
 
         <nav className="flex-1 space-y-1.5 p-4">
