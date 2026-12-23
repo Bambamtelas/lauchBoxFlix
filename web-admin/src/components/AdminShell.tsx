@@ -61,8 +61,8 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="flex h-16 items-center justify-center border-b border-zinc-800/80 px-6">
-          <img src="/logo.png" alt="LAUCH BOX FLIX" className="h-10 w-auto object-contain" />
+        <div className="flex h-20 items-center justify-center border-b border-zinc-800/80 px-4">
+          <img src="/logo.png" alt="LAUCH BOX FLIX" className="h-14 w-auto object-contain" />
         </div>
 
         <nav className="flex-1 space-y-1.5 p-4">
