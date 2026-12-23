@@ -36,6 +36,13 @@ data class RemoteAppPolicy(
     val isAllowed: Boolean
 )
 
+data class StoreApp(
+    val id: String,
+    val name: String,
+    val apkUrl: String,
+    val description: String? = null
+)
+
 class ApiClient {
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -206,6 +213,55 @@ class ApiClient {
                     val json = JSONObject(resp.body?.string() ?: "{}")
                     if (!resp.isSuccessful) throw Exception("Erro ao verificar atualização")
                     json
+                }
+            }
+        }
+
+    suspend fun syncInstalledApps(token: String, apps: List<Pair<String, String>>): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val arr = org.json.JSONArray()
+                apps.forEach { (pkg, label) ->
+                    arr.put(JSONObject().apply {
+                        put("package_name", pkg)
+                        put("app_label", label)
+                    })
+                }
+                val body = JSONObject().apply { put("apps", arr) }
+                val req = Request.Builder()
+                    .url("$baseUrl/device/apps/sync")
+                    .header("Authorization", "Bearer $token")
+                    .post(body.toString().toRequestBody(jsonType))
+                    .build()
+                client.newCall(req).execute().use { }
+            }
+        }
+
+    suspend fun fetchStoreApps(token: String): Result<List<StoreApp>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("$baseUrl/device/store-apps")
+                    .header("Authorization", "Bearer $token")
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    val json = JSONObject(resp.body?.string() ?: "{}")
+                    if (!resp.isSuccessful) throw Exception("Erro ao buscar loja")
+                    val arr = json.optJSONArray("apps") ?: return@use emptyList()
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val item = arr.getJSONObject(i)
+                            add(
+                                StoreApp(
+                                    id = item.getString("id"),
+                                    name = item.getString("name"),
+                                    apkUrl = item.getString("apk_url"),
+                                    description = item.optString("description").takeIf { it.isNotBlank() && it != "null" }
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }

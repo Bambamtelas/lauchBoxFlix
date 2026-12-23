@@ -14,12 +14,14 @@ import {
   X,
   PackageOpen,
   MessageSquare,
+  Store,
 } from 'lucide-react';
 
 const navItems = [
   { href: '/', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/devices', label: 'Dispositivos', icon: Tv },
   { href: '/messages', label: 'Mensagens', icon: MessageSquare },
+  { href: '/store', label: 'Loja Box Flix', icon: Store },
   { href: '/updates', label: 'Versões APK', icon: PackageOpen },
   { href: '/settings', label: 'Configurações', icon: Settings },
   { href: '/download', label: 'Página de Download', icon: Download },

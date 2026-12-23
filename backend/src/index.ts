@@ -347,6 +347,46 @@ app.get('/device/apps', async (c) => {
   return c.json({ policies: policies || [] });
 });
 
+// 5d. POST /device/apps/sync (Registers installed apps from TV Box without overwriting admin choices)
+app.post('/device/apps/sync', async (c) => {
+  const device = await authenticateDevice(c.req.header('Authorization'));
+  if (!device) return c.json({ error: 'Unauthorized' }, 401);
+
+  const body = await c.req.json().catch(() => ({}));
+  const apps = Array.isArray(body.apps) ? body.apps : [];
+  if (apps.length === 0) return c.json({ ok: true });
+
+  const rows = apps
+    .filter((a: { package_name?: string }) => typeof a.package_name === 'string' && a.package_name.trim())
+    .map((a: { package_name: string; app_label?: string }) => ({
+      device_id: device.id,
+      package_name: a.package_name.trim(),
+      app_label: (a.app_label || a.package_name).trim(),
+    }));
+
+  if (rows.length > 0) {
+    await supabase
+      .from('device_app_policies')
+      .upsert(rows, { onConflict: 'device_id,package_name', ignoreDuplicates: true });
+  }
+
+  return c.json({ ok: true, synced: rows.length });
+});
+
+// 5e. GET /device/store-apps (Internal APK Store)
+app.get('/device/store-apps', async (c) => {
+  const device = await authenticateDevice(c.req.header('Authorization'));
+  if (!device) return c.json({ error: 'Unauthorized' }, 401);
+
+  const { data: apps } = await supabase
+    .from('store_apps')
+    .select('id, name, apk_url, description')
+    .eq('is_active', true)
+    .order('created_at', { ascending: false });
+
+  return c.json({ apps: apps || [] });
+});
+
 // 6. GET /device/commands
 app.get('/device/commands', async (c) => {
   const device = await authenticateDevice(c.req.header('Authorization'));

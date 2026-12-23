@@ -15,7 +15,7 @@ android {
         versionCode = 4
         versionName = "1.1.1"
 
-        buildConfigField("String", "API_BASE_URL", "\"https://api.lauchboxflix.com\"")
+        buildConfigField("String", "API_BASE_URL", "\"https://lauch-boxflix-api.shardweb.app\"")
     }
 
     buildTypes {

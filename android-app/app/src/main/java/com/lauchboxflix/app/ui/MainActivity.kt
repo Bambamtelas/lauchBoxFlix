@@ -26,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -46,6 +47,7 @@ import com.lauchboxflix.app.data.AppConfig
 import com.lauchboxflix.app.data.LicenseManager
 import com.lauchboxflix.app.data.RemoteAppPolicy
 import com.lauchboxflix.app.data.RemoteMessage
+import com.lauchboxflix.app.data.StoreApp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -107,6 +109,8 @@ fun LauchBoxFlixApp(licenseManager: LicenseManager, apiClient: ApiClient) {
     var updateUrl by remember { mutableStateOf<String?>(null) }
     var updateVersion by remember { mutableStateOf<String?>(null) }
     var daysRemaining by remember { mutableStateOf<Long?>(null) }
+    var storeApps by remember { mutableStateOf<List<StoreApp>>(emptyList()) }
+    var showStoreModal by remember { mutableStateOf(false) }
 
     suspend fun syncWithServer() {
         val token = licenseManager.getDeviceToken() ?: return
@@ -133,7 +137,15 @@ fun LauchBoxFlixApp(licenseManager: LicenseManager, apiClient: ApiClient) {
         }
 
         apiClient.fetchConfig(token).onSuccess { cfg -> config = cfg }
+        val pm = context.packageManager
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val installedList = pm.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
+            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+            .filter { it.first != context.packageName }
+            .distinctBy { it.first }
+        apiClient.syncInstalledApps(token, installedList)
         apiClient.fetchAppPolicies(token).onSuccess { policies -> appPolicies = policies }
+        apiClient.fetchStoreApps(token).onSuccess { apps -> storeApps = apps }
         apiClient.fetchMessages(token).onSuccess { msgs ->
             val nextMsg = msgs.firstOrNull { it.id !in shownMessageIds }
             if (nextMsg != null && activeMessage == null) {
@@ -233,7 +245,8 @@ fun LauchBoxFlixApp(licenseManager: LicenseManager, apiClient: ApiClient) {
                 onUpdateClick = { url ->
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                     context.startActivity(intent)
-                }
+                },
+                onOpenStore = { showStoreModal = true }
             )
             else -> BlockedScreen(
                 config = config,
@@ -316,6 +329,80 @@ fun LauchBoxFlixApp(licenseManager: LicenseManager, apiClient: ApiClient) {
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Black
                         )
+                    }
+                }
+            }
+        }
+
+        // Internal APK Store Modal ("Aplicativos Box Flix")
+        if (showStoreModal) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xCC000000)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 440.dp, max = 640.dp)
+                        .background(Color(0xFF141418), RoundedCornerShape(20.dp))
+                        .border(2.dp, accentColor, RoundedCornerShape(20.dp))
+                        .padding(28.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "APLICATIVOS BOX FLIX",
+                            color = Color.White,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        Button(
+                            onClick = { showStoreModal = false },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF27272A))
+                        ) {
+                            Text("Fechar", color = Color.White)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                    if (storeApps.isEmpty()) {
+                        Text(
+                            text = "Nenhum aplicativo disponível no momento.",
+                            color = Color(0xFFA1A1AA),
+                            fontSize = 14.sp
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            storeApps.forEach { app ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(Color(0xFF0A0A0C), RoundedCornerShape(12.dp))
+                                        .border(1.dp, Color(0xFF27272A), RoundedCornerShape(12.dp))
+                                        .padding(14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(app.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                        if (app.description != null) {
+                                            Text(app.description, color = Color(0xFFA1A1AA), fontSize = 12.sp)
+                                        }
+                                    }
+                                    Button(
+                                        onClick = {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.apkUrl)))
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                                    ) {
+                                        Text("Instalar", color = Color.White, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -445,7 +532,8 @@ fun LoungeHomeScreen(
     updateUrl: String?,
     updateVersion: String?,
     onOpenApp: (String) -> Unit,
-    onUpdateClick: (String) -> Unit
+    onUpdateClick: (String) -> Unit,
+    onOpenStore: () -> Unit
 ) {
     val context = LocalContext.current
     var currentTime by remember { mutableStateOf("") }
@@ -483,11 +571,15 @@ fun LoungeHomeScreen(
             }
             .filter { it.packageName != context.packageName }
             .distinctBy { it.packageName }
-            .filter { policyMap[it.packageName]?.isAllowed != false }
-            .sortedWith(
-                compareByDescending<InstalledApp> { policyMap[it.packageName]?.isFavorite == true }
-                    .thenBy { it.label }
-            )
+            .filter {
+                val policy = policyMap[it.packageName]
+                if (policyMap.any { (_, p) -> p.isFavorite }) {
+                    policy?.isFavorite == true && policy.isAllowed
+                } else {
+                    policy?.isAllowed != false
+                }
+            }
+            .sortedBy { it.label }
     }
 
     Column(
@@ -495,21 +587,12 @@ fun LoungeHomeScreen(
             .fillMaxSize()
             .padding(horizontal = 40.dp, vertical = 24.dp)
     ) {
-        // Top Bar: Clock/Date on left, Logo on top-right
+        // Top Bar: Logo on top-left, Clock/Date on top-right
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text(text = currentTime, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    text = "${if (isOnline) "Online" else "Offline"} • $deviceCode • v${BuildConfig.VERSION_NAME}",
-                    color = Color(0xFFA1A1AA),
-                    fontSize = 11.sp
-                )
-            }
-
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (config.logoUrl != null) {
                     AsyncImage(
@@ -525,6 +608,15 @@ fun LoungeHomeScreen(
                         fontWeight = FontWeight.Black
                     )
                 }
+            }
+
+            Column(horizontalAlignment = Alignment.End) {
+                Text(text = currentTime, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "${if (isOnline) "Online" else "Offline"} • $deviceCode • v${BuildConfig.VERSION_NAME}",
+                    color = Color(0xFFA1A1AA),
+                    fontSize = 11.sp
+                )
             }
         }
 
@@ -557,12 +649,13 @@ fun LoungeHomeScreen(
                 AsyncImage(
                     model = config.bannerUrls[bannerIndex % config.bannerUrls.size],
                     contentDescription = "Banner",
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.FillBounds,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(145.dp)
+                        .fillMaxWidth(0.76f)
+                        .height(265.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .background(Color(0xFF141418), RoundedCornerShape(16.dp))
-                        .border(1.dp, Color(0xFF27272A), RoundedCornerShape(16.dp))
+                        .border(1.dp, accentColor.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
                 )
                 if (config.bannerUrls.size > 1) {
                     Spacer(modifier = Modifier.height(8.dp))
@@ -657,6 +750,40 @@ fun LoungeHomeScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize()
         ) {
+            item {
+                var storeFocused by remember { mutableStateOf(false) }
+                Box(
+                    modifier = Modifier
+                        .height(100.dp)
+                        .background(
+                            if (storeFocused) accentColor.copy(alpha = 0.25f) else Color(0xFF1C1C22),
+                            RoundedCornerShape(14.dp)
+                        )
+                        .border(
+                            width = if (storeFocused) 2.dp else 1.dp,
+                            color = if (storeFocused) accentColor else accentColor.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .onFocusChanged { storeFocused = it.isFocused }
+                        .focusable()
+                        .clickable { onOpenStore() }
+                        .padding(16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("⬇", color = accentColor, fontSize = 24.sp, fontWeight = FontWeight.Black)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Aplicativos Box Flix",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
             items(installedApps) { app ->
                 var focused by remember { mutableStateOf(false) }
                 Box(
