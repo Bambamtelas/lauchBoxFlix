@@ -1,0 +1,24 @@
+# Dependencies & Builds
+node_modules/
+.next/
+dist/
+out/
+
+# Environment & Secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+!.env.local.example
+*.enc
+*.bak
+*.tmp
+
+# Android / Gradle
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore

@@ -1,0 +1,485 @@
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { serve } from '@hono/node-server';
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { createClient } from '@supabase/supabase-js';
+
+const PORT = Number(process.env.PORT || 4000);
+const SUPABASE_URL = process.env.SUPABASE_URL!;
+const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
+const LICENSE_SIGNING_SECRET = process.env.LICENSE_SIGNING_SECRET;
+
+if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY || !LICENSE_SIGNING_SECRET) {
+  console.error('Missing SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, or LICENSE_SIGNING_SECRET');
+  process.exit(1);
+}
+
+const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+  auth: { persistSession: false },
+});
+
+function sha256(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function signLicensePayload(payload: Record<string, unknown>): string {
+  const data = JSON.stringify(payload);
+  return crypto.createHmac('sha256', LICENSE_SIGNING_SECRET!).update(data).digest('hex');
+}
+
+const MP_SECRET_FILE = path.join(process.cwd(), '.mp_secret.enc');
+
+function getMasterKey(): Buffer {
+  return crypto.scryptSync(LICENSE_SIGNING_SECRET!, 'lauch-boxflix-mp-salt', 32);
+}
+
+function saveEncryptedMpToken(token: string) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getMasterKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  const tmpFile = `${MP_SECRET_FILE}.tmp`;
+  fs.writeFileSync(
+    tmpFile,
+    JSON.stringify({
+      iv: iv.toString('hex'),
+      tag: tag.toString('hex'),
+      data: encrypted.toString('hex'),
+    }),
+    { mode: 0o600 }
+  );
+  fs.renameSync(tmpFile, MP_SECRET_FILE);
+}
+
+function loadEncryptedMpToken(): string | null {
+  if (!fs.existsSync(MP_SECRET_FILE)) return null;
+  try {
+    const raw = JSON.parse(fs.readFileSync(MP_SECRET_FILE, 'utf8'));
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      getMasterKey(),
+      Buffer.from(raw.iv, 'hex')
+    );
+    decipher.setAuthTag(Buffer.from(raw.tag, 'hex'));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(raw.data, 'hex')),
+      decipher.final(),
+    ]);
+    return decrypted.toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+function isMpTokenConfigured(): boolean {
+  return fs.existsSync(MP_SECRET_FILE);
+}
+
+async function authenticateAdmin(authHeader: string | undefined) {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const jwt = authHeader.slice(7).trim();
+  if (!jwt) return null;
+
+  const { data: userData, error } = await supabase.auth.getUser(jwt);
+  if (error || !userData.user) return null;
+
+  const { data: profile } = await supabase
+    .from('admin_profiles')
+    .select('id, is_active')
+    .eq('id', userData.user.id)
+    .single();
+
+  if (!profile || !profile.is_active) return null;
+  return userData.user;
+}
+
+async function authenticateDevice(authHeader: string | undefined) {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice(7).trim();
+  if (!token) return null;
+
+  const tokenHash = sha256(token);
+  const { data: device, error } = await supabase
+    .from('devices')
+    .select('*')
+    .eq('device_token_hash', tokenHash)
+    .single();
+
+  if (error || !device || device.activation_status !== 'ACTIVATED') return null;
+  return device;
+}
+
+const app = new Hono();
+app.use('*', cors());
+
+app.get('/health', (c) => c.json({ ok: true, service: 'lauch-boxflix-backend' }));
+
+// 1. POST /device/register
+app.post('/device/register', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const hardwareId = String(body.hardware_id || '').trim();
+  const deviceName = String(body.device_name || 'Android TV').trim();
+  const appVersion = String(body.app_version || '1.0.0').trim();
+
+  if (!hardwareId) {
+    return c.json({ error: 'hardware_id is required' }, 400);
+  }
+
+  const { data: existing } = await supabase
+    .from('devices')
+    .select('id, device_code, activation_status, license_status, expiration_date')
+    .eq('hardware_id', hardwareId)
+    .single();
+
+  if (existing) {
+    await supabase
+      .from('devices')
+      .update({ app_version: appVersion, last_seen_at: new Date().toISOString() })
+      .eq('id', existing.id);
+
+    return c.json({
+      registered: true,
+      device_code: existing.device_code,
+      activation_status: existing.activation_status,
+      license_status: existing.license_status,
+    });
+  }
+
+  // Device not pre-registered by admin: create a PENDING entry requiring admin activation_code
+  const deviceCode = `LBF-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+  const { data: created, error } = await supabase
+    .from('devices')
+    .insert({
+      device_code: deviceCode,
+      hardware_id: hardwareId,
+      device_name: deviceName,
+      app_version: appVersion,
+      activation_status: 'PENDING',
+      license_status: 'PENDING',
+      last_seen_at: new Date().toISOString(),
+    })
+    .select('id, device_code, activation_status, license_status')
+    .single();
+
+  if (error) return c.json({ error: error.message }, 500);
+  return c.json({ registered: true, ...created }, 201);
+});
+
+// 2. POST /device/activate
+app.post('/device/activate', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const activationCode = String(body.activation_code || '').trim().toUpperCase();
+  const hardwareId = String(body.hardware_id || '').trim();
+  const appVersion = String(body.app_version || '1.0.0').trim();
+
+  if (!activationCode || !hardwareId) {
+    return c.json({ error: 'activation_code and hardware_id are required' }, 400);
+  }
+
+  const { data: device, error } = await supabase
+    .from('devices')
+    .select('*')
+    .eq('activation_code', activationCode)
+    .single();
+
+  if (error || !device) {
+    return c.json({ error: 'Código de ativação inválido ou não encontrado.' }, 404);
+  }
+
+  if (device.activation_status === 'REVOKED') {
+    return c.json({ error: 'Este dispositivo foi revogado pelo administrador.' }, 403);
+  }
+
+  if (device.hardware_id && device.hardware_id !== hardwareId) {
+    return c.json({ error: 'Código já vinculado a outro aparelho.' }, 409);
+  }
+
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const tokenHash = sha256(rawToken);
+
+  const { data: updated, error: updateError } = await supabase
+    .from('devices')
+    .update({
+      hardware_id: hardwareId,
+      device_token_hash: tokenHash,
+      activation_status: 'ACTIVATED',
+      app_version: appVersion,
+      last_seen_at: new Date().toISOString(),
+    })
+    .eq('id', device.id)
+    .select('*')
+    .single();
+
+  if (updateError) return c.json({ error: updateError.message }, 500);
+
+  return c.json({
+    activated: true,
+    device_id: updated.id,
+    device_code: updated.device_code,
+    device_token: rawToken,
+    license_status: updated.license_status,
+    expiration_date: updated.expiration_date,
+  });
+});
+
+// 3. POST /device/heartbeat
+app.post('/device/heartbeat', async (c) => {
+  const device = await authenticateDevice(c.req.header('Authorization'));
+  if (!device) return c.json({ error: 'Unauthorized' }, 401);
+
+  const body = await c.req.json().catch(() => ({}));
+  const appVersion = body.app_version ? String(body.app_version) : device.app_version;
+
+  let licenseStatus = device.license_status;
+  if (
+    licenseStatus === 'ACTIVE' &&
+    device.expiration_date &&
+    new Date(device.expiration_date).getTime() <= Date.now()
+  ) {
+    licenseStatus = 'EXPIRED';
+  }
+
+  await supabase
+    .from('devices')
+    .update({
+      last_seen_at: new Date().toISOString(),
+      app_version: appVersion,
+      license_status: licenseStatus,
+    })
+    .eq('id', device.id);
+
+  return c.json({
+    ok: true,
+    server_time: new Date().toISOString(),
+    license_status: licenseStatus,
+    expiration_date: device.expiration_date,
+  });
+});
+
+// 4. GET /device/license
+app.get('/device/license', async (c) => {
+  const device = await authenticateDevice(c.req.header('Authorization'));
+  if (!device) return c.json({ error: 'Unauthorized' }, 401);
+
+  let licenseStatus = device.license_status;
+  if (
+    licenseStatus === 'ACTIVE' &&
+    device.expiration_date &&
+    new Date(device.expiration_date).getTime() <= Date.now()
+  ) {
+    licenseStatus = 'EXPIRED';
+    await supabase
+      .from('devices')
+      .update({ license_status: 'EXPIRED' })
+      .eq('id', device.id);
+  }
+
+  const { data: settings } = await supabase
+    .from('app_settings')
+    .select('offline_grace_hours')
+    .limit(1)
+    .single();
+
+  const payload = {
+    device_code: device.device_code,
+    license_status: licenseStatus,
+    expiration_date: device.expiration_date,
+    server_time: new Date().toISOString(),
+    offline_grace_hours: settings?.offline_grace_hours ?? 24,
+  };
+
+  return c.json({
+    ...payload,
+    signature: signLicensePayload(payload),
+  });
+});
+
+// 5. GET /device/config
+app.get('/device/config', async (c) => {
+  const device = await authenticateDevice(c.req.header('Authorization'));
+  if (!device) return c.json({ error: 'Unauthorized' }, 401);
+
+  const { data: settings } = await supabase
+    .from('app_settings')
+    .select('platform_name, logo_url, background_url, primary_color, welcome_message, blocked_message, offline_grace_hours, banner_urls, banner_interval_seconds, payment_pix_key, payment_link, payment_qr_url')
+    .limit(1)
+    .single();
+
+  return c.json({
+    ...(settings || {}),
+    device_payment_link: device.custom_payment_link || settings?.payment_link || null,
+    device_pix_key: device.custom_pix_key || settings?.payment_pix_key || null,
+  });
+});
+
+// 5b. GET /device/messages (Active broadcasts for ALL or this device)
+app.get('/device/messages', async (c) => {
+  const device = await authenticateDevice(c.req.header('Authorization'));
+  if (!device) return c.json({ error: 'Unauthorized' }, 401);
+
+  const nowIso = new Date().toISOString();
+  const { data: messages } = await supabase
+    .from('device_messages')
+    .select('id, title, body, target_type, duration_seconds, created_at, expires_at')
+    .eq('is_active', true)
+    .or(`target_type.eq.ALL,device_id.eq.${device.id}`)
+    .order('created_at', { ascending: false })
+    .limit(10);
+
+  const valid = (messages || []).filter((m) => !m.expires_at || m.expires_at > nowIso);
+  return c.json({ messages: valid });
+});
+
+// 5c. GET /device/apps (Allowed, blocked and favorite app policies)
+app.get('/device/apps', async (c) => {
+  const device = await authenticateDevice(c.req.header('Authorization'));
+  if (!device) return c.json({ error: 'Unauthorized' }, 401);
+
+  const { data: policies } = await supabase
+    .from('device_app_policies')
+    .select('package_name, app_label, is_favorite, is_allowed, sort_order')
+    .eq('device_id', device.id)
+    .order('sort_order', { ascending: true });
+
+  return c.json({ policies: policies || [] });
+});
+
+// 6. GET /device/commands
+app.get('/device/commands', async (c) => {
+  const device = await authenticateDevice(c.req.header('Authorization'));
+  if (!device) return c.json({ error: 'Unauthorized' }, 401);
+
+  const { data: commands } = await supabase
+    .from('device_commands')
+    .select('*')
+    .eq('device_id', device.id)
+    .eq('status', 'PENDING')
+    .order('created_at', { ascending: true });
+
+  return c.json({ commands: commands || [] });
+});
+
+// 7. POST /device/commands/ack
+app.post('/device/commands/ack', async (c) => {
+  const device = await authenticateDevice(c.req.header('Authorization'));
+  if (!device) return c.json({ error: 'Unauthorized' }, 401);
+
+  const body = await c.req.json().catch(() => ({}));
+  const commandId = String(body.command_id || '').trim();
+  const status = body.status === 'FAILED' ? 'FAILED' : 'EXECUTED';
+
+  if (!commandId) return c.json({ error: 'command_id is required' }, 400);
+
+  const { error } = await supabase
+    .from('device_commands')
+    .update({ status, executed_at: new Date().toISOString() })
+    .eq('id', commandId)
+    .eq('device_id', device.id);
+
+  if (error) return c.json({ error: error.message }, 500);
+  return c.json({ ok: true });
+});
+
+// 8. GET /device/update
+app.get('/device/update', async (c) => {
+  const device = await authenticateDevice(c.req.header('Authorization'));
+  if (!device) return c.json({ error: 'Unauthorized' }, 401);
+
+  const currentCode = Number(c.req.query('version_code') || 0);
+  const { data: latest } = await supabase
+    .from('app_versions')
+    .select('*')
+    .eq('is_active', true)
+    .order('version_code', { ascending: false })
+    .limit(1)
+    .single();
+
+  if (!latest || latest.version_code <= currentCode) {
+    return c.json({ update_available: false });
+  }
+
+  return c.json({
+    update_available: true,
+    version_code: latest.version_code,
+    version_name: latest.version_name,
+    apk_url: latest.apk_url,
+    release_notes: latest.release_notes,
+    is_mandatory: latest.is_mandatory,
+  });
+});
+
+// 9. ADMIN: Mercado Pago Secret Management (never returns token to frontend)
+app.get('/admin/payments/mercadopago', async (c) => {
+  const admin = await authenticateAdmin(c.req.header('Authorization'));
+  if (!admin) return c.json({ error: 'Unauthorized' }, 401);
+
+  const { data: settings } = await supabase
+    .from('app_settings')
+    .select('payment_mp_enabled')
+    .limit(1)
+    .single();
+
+  return c.json({
+    configured: isMpTokenConfigured(),
+    enabled: Boolean(settings?.payment_mp_enabled),
+  });
+});
+
+app.post('/admin/payments/mercadopago', async (c) => {
+  const admin = await authenticateAdmin(c.req.header('Authorization'));
+  if (!admin) return c.json({ error: 'Unauthorized' }, 401);
+
+  const body = await c.req.json().catch(() => ({}));
+  const accessToken = typeof body.access_token === 'string' ? body.access_token.trim() : '';
+
+  if (accessToken) {
+    saveEncryptedMpToken(accessToken);
+  }
+
+  if (typeof body.enabled === 'boolean') {
+    const { data: settings } = await supabase.from('app_settings').select('id').limit(1).single();
+    if (settings) {
+      await supabase
+        .from('app_settings')
+        .update({ payment_mp_enabled: body.enabled })
+        .eq('id', settings.id);
+    }
+  }
+
+  const { data: updated } = await supabase
+    .from('app_settings')
+    .select('payment_mp_enabled')
+    .limit(1)
+    .single();
+
+  return c.json({
+    configured: isMpTokenConfigured(),
+    enabled: Boolean(updated?.payment_mp_enabled),
+  });
+});
+
+app.delete('/admin/payments/mercadopago', async (c) => {
+  const admin = await authenticateAdmin(c.req.header('Authorization'));
+  if (!admin) return c.json({ error: 'Unauthorized' }, 401);
+
+  if (fs.existsSync(MP_SECRET_FILE)) {
+    fs.unlinkSync(MP_SECRET_FILE);
+  }
+
+  const { data: settings } = await supabase.from('app_settings').select('id').limit(1).single();
+  if (settings) {
+    await supabase
+      .from('app_settings')
+      .update({ payment_mp_enabled: false })
+      .eq('id', settings.id);
+  }
+
+  return c.json({ configured: false, enabled: false });
+});
+
+serve({ fetch: app.fetch, port: PORT }, () => {
+  console.log(`LAUCH BOX FLIX Backend running on http://localhost:${PORT}`);
+});
