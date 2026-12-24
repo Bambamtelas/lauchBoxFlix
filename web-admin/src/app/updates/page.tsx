@@ -15,6 +15,7 @@ export default function UpdatesPage() {
   const [isMandatory, setIsMandatory] = useState(false);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const loadVersions = async () => {
     const supabase = createClient();
@@ -70,27 +71,43 @@ export default function UpdatesPage() {
 
   const handleReplaceApk = async (version: AppVersion, file: File) => {
     setBusyId(version.id);
-    const supabase = createClient();
-    const path = `apks/lauch-boxflix-v${version.version_name}-${Date.now()}-${file.name}`;
-    const { error: uploadError } = await supabase.storage
-      .from('lauch-boxflix-assets')
-      .upload(path, file, { upsert: true });
+    setFeedback(null);
+    try {
+      const supabase = createClient();
+      const path = `apks/lauch-boxflix-v${version.version_name}-${Date.now()}-${file.name}`;
+      const { error: uploadError } = await supabase.storage
+        .from('lauch-boxflix-assets')
+        .upload(path, file, { upsert: true });
 
-    if (uploadError) {
-      alert('Erro ao enviar novo APK: ' + uploadError.message);
+      if (uploadError) {
+        setFeedback({ type: 'err', text: `Erro ao enviar APK: ${uploadError.message}` });
+        return;
+      }
+
+      const { data: urlData } = supabase.storage.from('lauch-boxflix-assets').getPublicUrl(path);
+      const { error: updateError } = await supabase
+        .from('app_versions')
+        .update({ apk_url: urlData.publicUrl })
+        .eq('id', version.id);
+
+      if (updateError) {
+        setFeedback({ type: 'err', text: `Erro ao atualizar versão: ${updateError.message}` });
+        return;
+      }
+
+      setFeedback({
+        type: 'ok',
+        text: `APK da versão v${version.version_name} (code ${version.version_code}) substituído com sucesso!`,
+      });
+      await loadVersions();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: `Falha inesperada: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    } finally {
       setBusyId(null);
-      return;
     }
-
-    const { data: urlData } = supabase.storage.from('lauch-boxflix-assets').getPublicUrl(path);
-    const { error: updateError } = await supabase
-      .from('app_versions')
-      .update({ apk_url: urlData.publicUrl })
-      .eq('id', version.id);
-
-    setBusyId(null);
-    if (updateError) alert('Erro ao atualizar versão: ' + updateError.message);
-    else loadVersions();
   };
 
   const handleDeleteVersion = async (version: AppVersion, isLatestActive: boolean) => {
@@ -239,6 +256,17 @@ export default function UpdatesPage() {
             <PackageOpen className="h-4 w-4 text-[#E50914]" />
             Histórico de Versões
           </h2>
+          {feedback && (
+            <div
+              className={`mb-4 rounded-xl border px-4 py-3 text-xs font-semibold ${
+                feedback.type === 'ok'
+                  ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-400'
+                  : 'border-[#E50914]/30 bg-[#E50914]/15 text-[#E50914]'
+              }`}
+            >
+              {feedback.text}
+            </div>
+          )}
           {versions.length === 0 ? (
             <p className="py-8 text-center text-sm text-zinc-500">Nenhuma versão publicada ainda.</p>
           ) : (
@@ -281,7 +309,11 @@ export default function UpdatesPage() {
                           accept=".apk"
                           disabled={busyId === v.id}
                           className="hidden"
-                          onChange={(e) => e.target.files?.[0] && handleReplaceApk(v, e.target.files[0])}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (f) handleReplaceApk(v, f);
+                          }}
                         />
                       </label>
                       <button
