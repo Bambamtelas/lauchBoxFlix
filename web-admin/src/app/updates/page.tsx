@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { AdminShell } from '@/components/AdminShell';
 import { createClient } from '@/lib/supabase/client';
 import type { AppVersion } from '@/types/database';
-import { Plus, Upload, PackageOpen } from 'lucide-react';
+import { Plus, Upload, PackageOpen, RefreshCw, Trash2 } from 'lucide-react';
 
 export default function UpdatesPage() {
   const [versions, setVersions] = useState<AppVersion[]>([]);
@@ -14,6 +14,7 @@ export default function UpdatesPage() {
   const [releaseNotes, setReleaseNotes] = useState('');
   const [isMandatory, setIsMandatory] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const loadVersions = async () => {
     const supabase = createClient();
@@ -65,6 +66,75 @@ export default function UpdatesPage() {
       setIsMandatory(false);
       loadVersions();
     }
+  };
+
+  const handleReplaceApk = async (version: AppVersion, file: File) => {
+    setBusyId(version.id);
+    const supabase = createClient();
+    const path = `apks/lauch-boxflix-v${version.version_name}-${Date.now()}-${file.name}`;
+    const { error: uploadError } = await supabase.storage
+      .from('lauch-boxflix-assets')
+      .upload(path, file, { upsert: true });
+
+    if (uploadError) {
+      alert('Erro ao enviar novo APK: ' + uploadError.message);
+      setBusyId(null);
+      return;
+    }
+
+    const { data: urlData } = supabase.storage.from('lauch-boxflix-assets').getPublicUrl(path);
+    const { error: updateError } = await supabase
+      .from('app_versions')
+      .update({ apk_url: urlData.publicUrl })
+      .eq('id', version.id);
+
+    setBusyId(null);
+    if (updateError) alert('Erro ao atualizar versão: ' + updateError.message);
+    else loadVersions();
+  };
+
+  const handleDeleteVersion = async (version: AppVersion, isLatestActive: boolean) => {
+    if (
+      !window.confirm(
+        `Tem certeza que deseja excluir a versão v${version.version_name} (code ${version.version_code})?`
+      )
+    ) {
+      return;
+    }
+    if (
+      isLatestActive &&
+      !window.confirm(
+        `ATENÇÃO: v${version.version_name} é a versão ATIVA mais recente! Confirma novamente a exclusão?`
+      )
+    ) {
+      return;
+    }
+
+    setBusyId(version.id);
+    const supabase = createClient();
+
+    // Check if any other version shares the same apk_url
+    const sharedCount = versions.filter(
+      (v) => v.id !== version.id && v.apk_url === version.apk_url
+    ).length;
+
+    const { error } = await supabase.from('app_versions').delete().eq('id', version.id);
+    if (error) {
+      alert('Erro ao excluir versão: ' + error.message);
+      setBusyId(null);
+      return;
+    }
+
+    // Safely remove from Storage only if not shared by another version
+    if (sharedCount === 0 && version.apk_url.includes('/lauch-boxflix-assets/')) {
+      const storagePath = version.apk_url.split('/lauch-boxflix-assets/')[1]?.split('?')[0];
+      if (storagePath) {
+        await supabase.storage.from('lauch-boxflix-assets').remove([decodeURIComponent(storagePath)]);
+      }
+    }
+
+    setBusyId(null);
+    loadVersions();
   };
 
   return (
@@ -173,35 +243,60 @@ export default function UpdatesPage() {
             <p className="py-8 text-center text-sm text-zinc-500">Nenhuma versão publicada ainda.</p>
           ) : (
             <div className="space-y-3">
-              {versions.map((v) => (
-                <div
-                  key={v.id}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-zinc-800 bg-[#0A0A0C] p-4 sm:flex-row sm:items-center"
-                >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-white">v{v.version_name}</span>
-                      <span className="rounded bg-zinc-800 px-2 py-0.5 font-mono text-xs text-zinc-400">
-                        code {v.version_code}
-                      </span>
-                      {v.is_mandatory && (
-                        <span className="rounded bg-[#E50914]/20 px-2 py-0.5 text-xs font-semibold text-[#E50914]">
-                          Obrigatória
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1 text-xs text-zinc-400">{v.release_notes || 'Sem notas.'}</p>
-                  </div>
-                  <a
-                    href={v.apk_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center justify-center rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
+              {versions.map((v, idx) => {
+                const isLatestActive = idx === 0 && v.is_active;
+                return (
+                  <div
+                    key={v.id}
+                    className="flex flex-col justify-between gap-3 rounded-xl border border-zinc-800 bg-[#0A0A0C] p-4 sm:flex-row sm:items-center"
                   >
-                    Baixar APK
-                  </a>
-                </div>
-              ))}
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-white">v{v.version_name}</span>
+                        <span className="rounded bg-zinc-800 px-2 py-0.5 font-mono text-xs text-zinc-400">
+                          code {v.version_code}
+                        </span>
+                        {v.is_mandatory && (
+                          <span className="rounded bg-[#E50914]/20 px-2 py-0.5 text-xs font-semibold text-[#E50914]">
+                            Obrigatória
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-xs text-zinc-400">{v.release_notes || 'Sem notas.'}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <a
+                        href={v.apk_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center justify-center rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
+                      >
+                        Baixar APK
+                      </a>
+                      <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-sky-600/20 px-3 py-1.5 text-xs font-semibold text-sky-400 hover:bg-sky-600/30">
+                        <RefreshCw className={`h-3.5 w-3.5 ${busyId === v.id ? 'animate-spin' : ''}`} />
+                        Substituir APK
+                        <input
+                          type="file"
+                          accept=".apk"
+                          disabled={busyId === v.id}
+                          className="hidden"
+                          onChange={(e) => e.target.files?.[0] && handleReplaceApk(v, e.target.files[0])}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={busyId === v.id}
+                        onClick={() => handleDeleteVersion(v, isLatestActive)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#E50914]/20 px-3 py-1.5 text-xs font-semibold text-[#E50914] hover:bg-[#E50914]/30 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Excluir
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
