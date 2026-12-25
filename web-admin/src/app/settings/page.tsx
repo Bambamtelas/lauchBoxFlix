@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { AdminShell } from '@/components/AdminShell';
 import { createClient } from '@/lib/supabase/client';
+import { getMyTenantId } from '@/lib/supabase/tenant';
 import type { AppSettings } from '@/types/database';
 import { Save, Upload, CheckCircle2 } from 'lucide-react';
 
@@ -105,8 +106,13 @@ export default function SettingsPage() {
   const handleUpload = async (file: File, field: 'logo_url' | 'background_url') => {
     if (!settings) return;
     const supabase = createClient();
+    const tenantId = await getMyTenantId(supabase);
+    if (!tenantId) {
+      alert('Tenant não identificado.');
+      return;
+    }
     const ext = file.name.split('.').pop();
-    const path = `branding/${field}-${Date.now()}.${ext}`;
+    const path = `tenants/${tenantId}/branding/${field}-${Date.now()}.${ext}`;
     const { error } = await supabase.storage
       .from('lauch-boxflix-assets')
       .upload(path, file, { upsert: true });

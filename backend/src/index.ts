@@ -88,12 +88,12 @@ async function authenticateAdmin(authHeader: string | undefined) {
 
   const { data: profile } = await supabase
     .from('admin_profiles')
-    .select('id, is_active')
+    .select('id, role, tenant_id, is_active')
     .eq('id', userData.user.id)
     .single();
 
   if (!profile || !profile.is_active) return null;
-  return userData.user;
+  return { user: userData.user, profile };
 }
 
 async function authenticateDevice(authHeader: string | undefined) {
@@ -305,6 +305,7 @@ app.get('/device/config', async (c) => {
   const { data: settings } = await supabase
     .from('app_settings')
     .select('platform_name, logo_url, background_url, primary_color, welcome_message, blocked_message, offline_grace_hours, banner_urls, banner_interval_seconds, payment_pix_key, payment_link, payment_qr_url')
+    .eq('tenant_id', device.tenant_id)
     .limit(1)
     .single();
 
@@ -324,6 +325,7 @@ app.get('/device/messages', async (c) => {
   const { data: messages } = await supabase
     .from('device_messages')
     .select('id, title, body, target_type, duration_seconds, created_at, expires_at')
+    .eq('tenant_id', device.tenant_id)
     .eq('is_active', true)
     .or(`target_type.eq.ALL,device_id.eq.${device.id}`)
     .order('created_at', { ascending: false })
@@ -381,6 +383,7 @@ app.get('/device/store-apps', async (c) => {
   const { data: apps } = await supabase
     .from('store_apps')
     .select('id, name, apk_url, description')
+    .eq('tenant_id', device.tenant_id)
     .eq('is_active', true)
     .order('created_at', { ascending: false });
 
@@ -423,21 +426,26 @@ app.post('/device/commands/ack', async (c) => {
   return c.json({ ok: true });
 });
 
-// 8. GET /device/update
+// 8. GET /device/update (Precedence: device > tenant > global)
 app.get('/device/update', async (c) => {
   const device = await authenticateDevice(c.req.header('Authorization'));
   if (!device) return c.json({ error: 'Unauthorized' }, 401);
 
   const currentCode = Number(c.req.query('version_code') || 0);
-  const { data: latest } = await supabase
+  const { data: versions } = await supabase
     .from('app_versions')
     .select('*')
     .eq('is_active', true)
-    .order('version_code', { ascending: false })
-    .limit(1)
-    .single();
+    .gt('version_code', currentCode)
+    .order('version_code', { ascending: false });
 
-  if (!latest || latest.version_code <= currentCode) {
+  const list = versions || [];
+  const latest =
+    list.find((v) => v.target_device_id === device.id) ||
+    list.find((v) => v.target_tenant_id === device.tenant_id && !v.target_device_id) ||
+    list.find((v) => !v.target_tenant_id && !v.target_device_id);
+
+  if (!latest) {
     return c.json({ update_available: false });
   }
 
@@ -459,6 +467,7 @@ app.get('/admin/payments/mercadopago', async (c) => {
   const { data: settings } = await supabase
     .from('app_settings')
     .select('payment_mp_enabled')
+    .eq('tenant_id', admin.profile.tenant_id)
     .limit(1)
     .single();
 
@@ -480,7 +489,12 @@ app.post('/admin/payments/mercadopago', async (c) => {
   }
 
   if (typeof body.enabled === 'boolean') {
-    const { data: settings } = await supabase.from('app_settings').select('id').limit(1).single();
+    const { data: settings } = await supabase
+      .from('app_settings')
+      .select('id')
+      .eq('tenant_id', admin.profile.tenant_id)
+      .limit(1)
+      .single();
     if (settings) {
       await supabase
         .from('app_settings')
@@ -492,6 +506,7 @@ app.post('/admin/payments/mercadopago', async (c) => {
   const { data: updated } = await supabase
     .from('app_settings')
     .select('payment_mp_enabled')
+    .eq('tenant_id', admin.profile.tenant_id)
     .limit(1)
     .single();
 
@@ -509,7 +524,12 @@ app.delete('/admin/payments/mercadopago', async (c) => {
     fs.unlinkSync(MP_SECRET_FILE);
   }
 
-  const { data: settings } = await supabase.from('app_settings').select('id').limit(1).single();
+  const { data: settings } = await supabase
+    .from('app_settings')
+    .select('id')
+    .eq('tenant_id', admin.profile.tenant_id)
+    .limit(1)
+    .single();
   if (settings) {
     await supabase
       .from('app_settings')
@@ -518,6 +538,206 @@ app.delete('/admin/payments/mercadopago', async (c) => {
   }
 
   return c.json({ configured: false, enabled: false });
+});
+
+// 10. PUBLIC: Tenant Signup (8-hour trial, max 2 devices, transactional rollback)
+app.post('/auth/register-tenant', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const name = String(body.name || '').trim();
+  const email = String(body.email || '').trim().toLowerCase();
+  const password = String(body.password || '');
+
+  if (!name || !email || password.length < 6) {
+    return c.json({ error: 'Nome, e-mail e senha (mín. 6 caracteres) são obrigatórios.' }, 400);
+  }
+
+  const { data: authData, error: authError } = await supabase.auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+  });
+
+  if (authError || !authData.user) {
+    return c.json({ error: authError?.message || 'Erro ao criar usuário.' }, 400);
+  }
+
+  const userId = authData.user.id;
+  const trialEndsAt = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString();
+
+  const { data: tenant, error: tenantError } = await supabase
+    .from('tenants')
+    .insert({
+      name,
+      owner_id: userId,
+      is_master: false,
+      plan_type: 'TRIAL',
+      trial_ends_at: trialEndsAt,
+      max_devices: 2,
+      is_active: true,
+    })
+    .select('*')
+    .single();
+
+  if (tenantError || !tenant) {
+    await supabase.auth.admin.deleteUser(userId);
+    return c.json({ error: 'Erro ao criar empresa.' }, 500);
+  }
+
+  const { error: profileError } = await supabase.from('admin_profiles').insert({
+    id: userId,
+    email,
+    full_name: name,
+    role: 'tenant_admin',
+    tenant_id: tenant.id,
+    is_active: true,
+  });
+
+  if (profileError) {
+    await supabase.from('tenants').delete().eq('id', tenant.id);
+    await supabase.auth.admin.deleteUser(userId);
+    return c.json({ error: 'Erro ao criar perfil administrativo.' }, 500);
+  }
+
+  await supabase.from('app_settings').insert({
+    tenant_id: tenant.id,
+    platform_name: name,
+    primary_color: '#E50914',
+    welcome_message: `Bem-vindo ao ${name}. Aproveite sua programação.`,
+    blocked_message: 'ACESSO TEMPORARIAMENTE BLOQUEADO. Entre em contato com o administrador.',
+  });
+
+  return c.json({
+    ok: true,
+    tenant_id: tenant.id,
+    trial_ends_at: trialEndsAt,
+    max_devices: 2,
+  }, 201);
+});
+
+// 11. ADMIN: Current Tenant Status & Server Time
+app.get('/admin/tenant-status', async (c) => {
+  const admin = await authenticateAdmin(c.req.header('Authorization'));
+  if (!admin) return c.json({ error: 'Unauthorized' }, 401);
+
+  const { data: tenant } = await supabase
+    .from('tenants')
+    .select('id, name, is_master, plan_type, trial_ends_at, max_devices, is_active')
+    .eq('id', admin.profile.tenant_id)
+    .single();
+
+  return c.json({
+    role: admin.profile.role,
+    tenant,
+    server_time: new Date().toISOString(),
+  });
+});
+
+// 12. MASTER ONLY: Multi-Tenant Management
+app.get('/master/tenants', async (c) => {
+  const admin = await authenticateAdmin(c.req.header('Authorization'));
+  if (!admin || admin.profile.role !== 'super_admin') return c.json({ error: 'Forbidden' }, 403);
+
+  const [{ data: tenants }, { data: devices }] = await Promise.all([
+    supabase.from('tenants').select('*').order('created_at', { ascending: false }),
+    supabase.from('devices').select('id, tenant_id'),
+  ]);
+
+  const counts = new Map<string, number>();
+  (devices || []).forEach((d) => counts.set(d.tenant_id, (counts.get(d.tenant_id) || 0) + 1));
+
+  return c.json({
+    tenants: (tenants || []).map((t) => ({ ...t, device_count: counts.get(t.id) || 0 })),
+    server_time: new Date().toISOString(),
+  });
+});
+
+app.post('/master/tenants/:id/lifetime', async (c) => {
+  const admin = await authenticateAdmin(c.req.header('Authorization'));
+  if (!admin || admin.profile.role !== 'super_admin') return c.json({ error: 'Forbidden' }, 403);
+
+  const id = c.req.param('id');
+  const { data, error } = await supabase
+    .from('tenants')
+    .update({ plan_type: 'LIFETIME', is_active: true })
+    .eq('id', id)
+    .select('*')
+    .single();
+
+  if (error) return c.json({ error: error.message }, 500);
+  return c.json({ tenant: data });
+});
+
+app.post('/master/tenants/:id/block', async (c) => {
+  const admin = await authenticateAdmin(c.req.header('Authorization'));
+  if (!admin || admin.profile.role !== 'super_admin') return c.json({ error: 'Forbidden' }, 403);
+
+  const id = c.req.param('id');
+  const { data, error } = await supabase
+    .from('tenants')
+    .update({ plan_type: 'BLOCKED', is_active: false })
+    .eq('id', id)
+    .eq('is_master', false)
+    .select('*')
+    .single();
+
+  if (error) return c.json({ error: error.message }, 500);
+  return c.json({ tenant: data });
+});
+
+app.post('/master/tenants/:id/unblock', async (c) => {
+  const admin = await authenticateAdmin(c.req.header('Authorization'));
+  if (!admin || admin.profile.role !== 'super_admin') return c.json({ error: 'Forbidden' }, 403);
+
+  const id = c.req.param('id');
+  const { data: current } = await supabase.from('tenants').select('trial_ends_at').eq('id', id).single();
+  const nextPlan =
+    current?.trial_ends_at && new Date(current.trial_ends_at).getTime() > Date.now()
+      ? 'TRIAL'
+      : 'LIFETIME';
+
+  const { data, error } = await supabase
+    .from('tenants')
+    .update({ plan_type: nextPlan, is_active: true })
+    .eq('id', id)
+    .select('*')
+    .single();
+
+  if (error) return c.json({ error: error.message }, 500);
+  return c.json({ tenant: data });
+});
+
+app.patch('/master/tenants/:id/limit', async (c) => {
+  const admin = await authenticateAdmin(c.req.header('Authorization'));
+  if (!admin || admin.profile.role !== 'super_admin') return c.json({ error: 'Forbidden' }, 403);
+
+  const id = c.req.param('id');
+  const body = await c.req.json().catch(() => ({}));
+  const maxDevices = Number(body.max_devices);
+  if (!Number.isInteger(maxDevices) || maxDevices < 1) {
+    return c.json({ error: 'max_devices inválido' }, 400);
+  }
+
+  const { data, error } = await supabase
+    .from('tenants')
+    .update({ max_devices: maxDevices })
+    .eq('id', id)
+    .select('*')
+    .single();
+
+  if (error) return c.json({ error: error.message }, 500);
+  return c.json({ tenant: data });
+});
+
+app.get('/master/devices', async (c) => {
+  const admin = await authenticateAdmin(c.req.header('Authorization'));
+  if (!admin || admin.profile.role !== 'super_admin') return c.json({ error: 'Forbidden' }, 403);
+
+  const { data: devices } = await supabase
+    .from('devices')
+    .select('id, device_code, device_name, customer_name, license_status, expiration_date, last_seen_at, tenant_id, tenants(name)')
+    .order('created_at', { ascending: false });
+
+  return c.json({ devices: devices || [] });
 });
 
 serve({ fetch: app.fetch, port: PORT }, () => {

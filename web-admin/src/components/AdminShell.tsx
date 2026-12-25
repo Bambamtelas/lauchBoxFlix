@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
@@ -15,22 +15,106 @@ import {
   PackageOpen,
   MessageSquare,
   Store,
+  Crown,
+  Clock,
+  MessageCircle,
 } from 'lucide-react';
 
-const navItems = [
-  { href: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { href: '/devices', label: 'Dispositivos', icon: Tv },
-  { href: '/messages', label: 'Mensagens', icon: MessageSquare },
-  { href: '/store', label: 'Loja Box Flix', icon: Store },
-  { href: '/updates', label: 'Versões APK', icon: PackageOpen },
-  { href: '/settings', label: 'Configurações', icon: Settings },
-  { href: '/download', label: 'Página de Download', icon: Download },
-];
+interface TenantStatus {
+  id: string;
+  name: string;
+  is_master: boolean;
+  plan_type: 'TRIAL' | 'LIFETIME' | 'BLOCKED';
+  trial_ends_at: string | null;
+  max_devices: number;
+  is_active: boolean;
+}
 
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [role, setRole] = useState<string>('tenant_admin');
+  const [tenant, setTenant] = useState<TenantStatus | null>(null);
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const [remainingText, setRemainingText] = useState('');
+  const [isExpired, setIsExpired] = useState(false);
+
+  const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+
+  useEffect(() => {
+    const loadStatus = async () => {
+      const supabase = createClient();
+      const { data: sessionData } = await supabase.auth.getSession();
+      const jwt = sessionData.session?.access_token;
+      if (!jwt) return;
+
+      try {
+        const res = await fetch(`${apiBase}/admin/tenant-status`, {
+          headers: { Authorization: `Bearer ${jwt}` },
+        });
+        if (res.ok) {
+          const json = await res.json();
+          setRole(json.role || 'tenant_admin');
+          setTenant(json.tenant || null);
+          if (json.server_time) {
+            setServerOffsetMs(new Date(json.server_time).getTime() - Date.now());
+          }
+        }
+      } catch {
+        // Offline fallback
+      }
+    };
+    loadStatus();
+  }, [apiBase]);
+
+  useEffect(() => {
+    if (!tenant || tenant.is_master || tenant.plan_type === 'LIFETIME') {
+      setIsExpired(false);
+      return;
+    }
+    if (tenant.plan_type === 'BLOCKED' || !tenant.is_active) {
+      setIsExpired(true);
+      return;
+    }
+    const updateTimer = () => {
+      if (!tenant.trial_ends_at) return;
+      const serverNow = Date.now() + serverOffsetMs;
+      const diff = new Date(tenant.trial_ends_at).getTime() - serverNow;
+      if (diff <= 0) {
+        setIsExpired(true);
+        setRemainingText('00h 00m 00s');
+      } else {
+        setIsExpired(false);
+        const h = Math.floor(diff / 3600000);
+        const m = Math.floor((diff % 3600000) / 60000);
+        const s = Math.floor((diff % 60000) / 1000);
+        setRemainingText(
+          `${String(h).padStart(2, '0')}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`
+        );
+      }
+    };
+    updateTimer();
+    const id = setInterval(updateTimer, 1000);
+    return () => clearInterval(id);
+  }, [tenant, serverOffsetMs]);
+
+  const isMaster = role === 'super_admin';
+
+  const navItems = [
+    { href: '/', label: 'Dashboard', icon: LayoutDashboard },
+    { href: '/devices', label: 'Dispositivos', icon: Tv },
+    { href: '/messages', label: 'Mensagens', icon: MessageSquare },
+    { href: '/store', label: 'Loja Box Flix', icon: Store },
+    ...(isMaster
+      ? [
+          { href: '/updates', label: 'Versões APK', icon: PackageOpen },
+          { href: '/master', label: 'Painel Master', icon: Crown },
+        ]
+      : []),
+    { href: '/settings', label: 'Configurações', icon: Settings },
+    { href: '/download', label: 'Página de Download', icon: Download },
+  ];
 
   const handleLogout = async () => {
     const supabase = createClient();
@@ -38,6 +122,9 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     router.push('/login');
     router.refresh();
   };
+
+  const whatsappUrl =
+    'https://wa.me/5585996079396?text=Ol%C3%A1!%20Meu%20teste%20do%20LAUCH%20BOX%20FLIX%20terminou.%20Gostaria%20de%20solicitar%20a%20ativa%C3%A7%C3%A3o%20vital%C3%ADcia.';
 
   return (
     <div className="flex min-h-screen bg-[#0A0A0C] text-white">
@@ -100,6 +187,44 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Content */}
       <main className="flex-1 pt-16 lg:pt-0">
+        {tenant && !tenant.is_master && tenant.plan_type === 'TRIAL' && !isExpired && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-6 py-2.5 text-xs text-amber-300">
+            <div className="flex items-center gap-2">
+              <Clock className="h-4 w-4" />
+              <span>
+                <strong>Período de Teste (8h):</strong> restante <strong>{remainingText}</strong> • Limite: até{' '}
+                <strong>{tenant.max_devices}</strong> TV Boxes
+              </span>
+            </div>
+            <a
+              href={whatsappUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1 font-semibold text-white hover:bg-emerald-500"
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              Ativar Vitalício
+            </a>
+          </div>
+        )}
+
+        {isExpired && (
+          <div className="flex flex-col items-center justify-between gap-3 border-b border-[#E50914]/40 bg-[#E50914]/15 px-6 py-4 text-sm text-white sm:flex-row">
+            <div>
+              <strong className="text-[#E50914]">TESTE ENCERRADO:</strong> Seu período gratuito de 8 horas terminou. Seus dados foram preservados, mas as alterações estão bloqueadas.
+            </div>
+            <a
+              href={whatsappUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500"
+            >
+              <MessageCircle className="h-4 w-4" />
+              Ativar pelo WhatsApp (85 99607-9396)
+            </a>
+          </div>
+        )}
+
         <div className="mx-auto max-w-7xl p-4 sm:p-6 lg:p-8">{children}</div>
       </main>
     </div>

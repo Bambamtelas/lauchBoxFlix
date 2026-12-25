@@ -28,7 +28,7 @@ export async function middleware(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const pathname = request.nextUrl.pathname;
-  const isPublicRoute = pathname === '/login' || pathname.startsWith('/download');
+  const isPublicRoute = pathname === '/login' || pathname === '/register' || pathname.startsWith('/download');
 
   if (!user && !isPublicRoute) {
     const url = request.nextUrl.clone();

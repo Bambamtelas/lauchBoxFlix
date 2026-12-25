@@ -12,15 +12,15 @@ android {
         applicationId = "com.lauchboxflix.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.1.1"
+        versionCode = 10
+        versionName = "1.1.7"
 
         buildConfigField("String", "API_BASE_URL", "\"https://lauch-boxflix-api.shardweb.app\"")
     }
 
     buildTypes {
         debug {
-            buildConfigField("String", "API_BASE_URL", "\"http://192.168.1.62:4000\"")
+            buildConfigField("String", "API_BASE_URL", "\"https://lauch-boxflix-api.shardweb.app\"")
         }
         release {
             isMinifyEnabled = true

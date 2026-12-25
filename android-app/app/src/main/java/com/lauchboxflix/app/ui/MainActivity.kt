@@ -55,6 +55,7 @@ import java.time.OffsetDateTime
 import java.time.temporal.ChronoUnit
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 data class InstalledApp(val label: String, val packageName: String, val icon: Drawable? = null)
 
@@ -108,6 +109,7 @@ fun LauchBoxFlixApp(licenseManager: LicenseManager, apiClient: ApiClient) {
     val shownMessageIds = remember { mutableSetOf<String>() }
     var updateUrl by remember { mutableStateOf<String?>(null) }
     var updateVersion by remember { mutableStateOf<String?>(null) }
+    var updateNotes by remember { mutableStateOf<String?>(null) }
     var daysRemaining by remember { mutableStateOf<Long?>(null) }
     var storeApps by remember { mutableStateOf<List<StoreApp>>(emptyList()) }
     var showStoreModal by remember { mutableStateOf(false) }
@@ -157,9 +159,11 @@ fun LauchBoxFlixApp(licenseManager: LicenseManager, apiClient: ApiClient) {
             if (upd.optBoolean("update_available", false)) {
                 updateUrl = upd.optString("apk_url").takeIf { it.isNotBlank() }
                 updateVersion = upd.optString("version_name").takeIf { it.isNotBlank() }
+                updateNotes = upd.optString("release_notes").takeIf { it.isNotBlank() && it != "null" }
             } else {
                 updateUrl = null
                 updateVersion = null
+                updateNotes = null
             }
         }
         apiClient.sendHeartbeat(token)
@@ -308,6 +312,15 @@ fun LauchBoxFlixApp(licenseManager: LicenseManager, apiClient: ApiClient) {
                             color = accentColor,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (updateNotes != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = updateNotes!!,
+                            color = Color(0xFFA1A1AA),
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center
                         )
                     }
                     Spacer(modifier = Modifier.height(24.dp))
@@ -540,7 +553,9 @@ fun LoungeHomeScreen(
     var bannerIndex by remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
-        val fmt = SimpleDateFormat("dd/MM/yyyy  •  HH:mm", Locale("pt", "BR"))
+        val fmt = SimpleDateFormat("dd/MM/yyyy  •  HH:mm", Locale("pt", "BR")).apply {
+            timeZone = TimeZone.getTimeZone("America/Fortaleza")
+        }
         while (true) {
             currentTime = fmt.format(Date())
             delay(15_000L)
@@ -598,7 +613,10 @@ fun LoungeHomeScreen(
                     AsyncImage(
                         model = config.logoUrl,
                         contentDescription = "Logo",
-                        modifier = Modifier.height(52.dp)
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .height(64.dp)
+                            .widthIn(max = 240.dp)
                     )
                 } else {
                     Text(
@@ -649,7 +667,7 @@ fun LoungeHomeScreen(
                 AsyncImage(
                     model = config.bannerUrls[bannerIndex % config.bannerUrls.size],
                     contentDescription = "Banner",
-                    contentScale = ContentScale.FillBounds,
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth(0.76f)
                         .height(265.dp)

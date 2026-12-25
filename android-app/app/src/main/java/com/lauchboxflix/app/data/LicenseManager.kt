@@ -69,8 +69,8 @@ class LicenseManager(private val context: Context) {
         val elapsedSinceSync = if (currentElapsed >= lastElapsedMs) {
             currentElapsed - lastElapsedMs
         } else {
-            // Device rebooted; fall back to wall clock but enforce grace
-            graceHours * 3600_000L + 1L
+            // Device rebooted: fall back to persisted server timestamp vs wall clock
+            if (lastServerMs > 0L) maxOf(0L, System.currentTimeMillis() - lastServerMs) else 0L
         }
 
         val estimatedServerNow = lastServerMs + elapsedSinceSync

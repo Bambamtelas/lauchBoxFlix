@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { AdminShell } from '@/components/AdminShell';
 import { createClient } from '@/lib/supabase/client';
+import { getMyTenantId } from '@/lib/supabase/tenant';
 import type { Device } from '@/types/database';
 import {
   Plus,
@@ -71,10 +72,17 @@ export default function DevicesPage() {
     e.preventDefault();
     setSubmitting(true);
     const supabase = createClient();
+    const tenantId = await getMyTenantId(supabase);
+    if (!tenantId) {
+      setSubmitting(false);
+      alert('Tenant não identificado para o usuário atual.');
+      return;
+    }
     const device_code = generateCode('LBF', 8);
     const activation_code = generateCode('ACT', 6);
 
     const { error } = await supabase.from('devices').insert({
+      tenant_id: tenantId,
       device_code,
       activation_code,
       device_name: newName.trim(),

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { AdminShell } from '@/components/AdminShell';
 import { createClient } from '@/lib/supabase/client';
+import { getMyTenantId } from '@/lib/supabase/tenant';
 import { Store, Plus, Trash2, Upload } from 'lucide-react';
 
 interface StoreApp {
@@ -33,7 +34,12 @@ export default function StorePage() {
 
   const handleUploadApk = async (file: File) => {
     const supabase = createClient();
-    const path = `store/${Date.now()}-${file.name}`;
+    const tenantId = await getMyTenantId(supabase);
+    if (!tenantId) {
+      alert('Tenant não identificado.');
+      return;
+    }
+    const path = `tenants/${tenantId}/store/${Date.now()}-${file.name}`;
     const { error } = await supabase.storage.from('lauch-boxflix-assets').upload(path, file, { upsert: true });
     if (error) {
       alert('Erro ao enviar APK: ' + error.message);
@@ -47,7 +53,14 @@ export default function StorePage() {
     e.preventDefault();
     setSaving(true);
     const supabase = createClient();
+    const tenantId = await getMyTenantId(supabase);
+    if (!tenantId) {
+      setSaving(false);
+      alert('Tenant não identificado.');
+      return;
+    }
     const { error } = await supabase.from('store_apps').insert({
+      tenant_id: tenantId,
       name: name.trim(),
       apk_url: apkUrl.trim(),
       description: description.trim() || null,

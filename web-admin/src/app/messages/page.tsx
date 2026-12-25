@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { AdminShell } from '@/components/AdminShell';
 import { createClient } from '@/lib/supabase/client';
+import { getMyTenantId } from '@/lib/supabase/tenant';
 import type { Device } from '@/types/database';
 import { MessageSquare, Send, PowerOff } from 'lucide-react';
 
@@ -45,7 +46,14 @@ export default function MessagesPage() {
     e.preventDefault();
     setSending(true);
     const supabase = createClient();
+    const tenantId = await getMyTenantId(supabase);
+    if (!tenantId) {
+      setSending(false);
+      alert('Tenant não identificado.');
+      return;
+    }
     const { error } = await supabase.from('device_messages').insert({
+      tenant_id: tenantId,
       title: title.trim(),
       body: body.trim(),
       target_type: targetType,

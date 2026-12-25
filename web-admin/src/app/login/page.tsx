@@ -131,6 +131,13 @@ export default function LoginPage() {
             )}
           </button>
         </form>
+
+        <div className="mt-6 text-center text-xs text-zinc-400">
+          Não tem conta?{' '}
+          <a href="/register" className="font-semibold text-[#E50914] hover:underline">
+            Criar teste grátis de 8 horas →
+          </a>
+        </div>
       </div>
     </div>
   );
