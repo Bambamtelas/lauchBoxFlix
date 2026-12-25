@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LauchDeviceAdminReceiver.enableLockTaskIfManaged(this)
+        MessageSyncService.start(this)
 
         val licenseManager = LicenseManager(this)
         val apiClient = ApiClient()
@@ -149,10 +150,24 @@ fun LauchBoxFlixApp(licenseManager: LicenseManager, apiClient: ApiClient) {
         apiClient.fetchAppPolicies(token).onSuccess { policies -> appPolicies = policies }
         apiClient.fetchStoreApps(token).onSuccess { apps -> storeApps = apps }
         apiClient.fetchMessages(token).onSuccess { msgs ->
-            val nextMsg = msgs.firstOrNull { it.id !in shownMessageIds }
+            val nextMsg = msgs.firstOrNull {
+                it.displayMode == "CONTINUOUS" || it.id !in shownMessageIds
+            }
             if (nextMsg != null && activeMessage == null) {
-                shownMessageIds.add(nextMsg.id)
-                activeMessage = nextMsg
+                if (nextMsg.displayMode == "ONCE") shownMessageIds.add(nextMsg.id)
+                if (Settings.canDrawOverlays(context)) {
+                    val svc = Intent(context, MessageOverlayService::class.java).apply {
+                        putExtra("title", nextMsg.title)
+                        putExtra("body", nextMsg.body)
+                        putExtra("duration_seconds", nextMsg.durationSeconds)
+                    }
+                    runCatching { context.startService(svc) }.onSuccess {
+                        apiClient.ackMessage(token, nextMsg.id)
+                    }
+                } else {
+                    activeMessage = nextMsg
+                    apiClient.ackMessage(token, nextMsg.id)
+                }
             }
         }
         apiClient.checkUpdate(token).onSuccess { upd ->

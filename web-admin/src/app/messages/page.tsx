@@ -14,6 +14,7 @@ interface DeviceMessage {
   target_type: 'ALL' | 'DEVICE';
   device_id: string | null;
   duration_seconds: number;
+  display_mode?: 'ONCE' | 'CONTINUOUS';
   is_active: boolean;
   created_at: string;
 }
@@ -26,6 +27,7 @@ export default function MessagesPage() {
   const [targetType, setTargetType] = useState<'ALL' | 'DEVICE'>('ALL');
   const [deviceId, setDeviceId] = useState('');
   const [duration, setDuration] = useState(20);
+  const [displayMode, setDisplayMode] = useState<'ONCE' | 'CONTINUOUS'>('ONCE');
   const [sending, setSending] = useState(false);
 
   const loadData = async () => {
@@ -59,6 +61,7 @@ export default function MessagesPage() {
       target_type: targetType,
       device_id: targetType === 'DEVICE' ? deviceId : null,
       duration_seconds: duration,
+      display_mode: displayMode,
       is_active: true,
     });
     setSending(false);
@@ -145,6 +148,18 @@ export default function MessagesPage() {
             </div>
           </div>
 
+          <div>
+            <label className="mb-1 block text-xs uppercase text-zinc-400">Modo de Exibição</label>
+            <select
+              value={displayMode}
+              onChange={(e) => setDisplayMode(e.target.value as 'ONCE' | 'CONTINUOUS')}
+              className="w-full rounded-xl border border-zinc-800 bg-[#0A0A0C] px-3 py-2.5 text-sm text-white outline-none focus:border-[#E50914]"
+            >
+              <option value="ONCE">EXIBIR UMA ÚNICA VEZ</option>
+              <option value="CONTINUOUS">SEMPRE EXIBIR</option>
+            </select>
+          </div>
+
           {targetType === 'DEVICE' && (
             <div>
               <label className="mb-1 block text-xs uppercase text-zinc-400">Dispositivo</label>
@@ -200,6 +215,9 @@ export default function MessagesPage() {
                         {m.is_active ? 'Ativa' : 'Desativada'}
                       </span>
                       <span className="text-xs text-zinc-500">{m.duration_seconds}s</span>
+                      <span className="rounded bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-300">
+                        {m.display_mode === 'CONTINUOUS' ? 'Sempre exibir' : 'Única vez'}
+                      </span>
                     </div>
                     <p className="mt-1 text-sm text-zinc-300">{m.body}</p>
                   </div>

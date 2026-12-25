@@ -27,7 +27,8 @@ data class RemoteMessage(
     val id: String,
     val title: String,
     val body: String,
-    val durationSeconds: Int = 20
+    val durationSeconds: Int = 20,
+    val displayMode: String = "ONCE"
 )
 
 data class RemoteAppPolicy(
@@ -164,12 +165,26 @@ class ApiClient {
                                     id = item.getString("id"),
                                     title = item.getString("title"),
                                     body = item.getString("body"),
-                                    durationSeconds = item.optInt("duration_seconds", 20)
+                                    durationSeconds = item.optInt("duration_seconds", 20),
+                                    displayMode = item.optString("display_mode", "ONCE")
                                 )
                             )
                         }
                     }
                 }
+            }
+        }
+
+    suspend fun ackMessage(token: String, messageId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val body = JSONObject().apply { put("message_id", messageId) }
+                val req = Request.Builder()
+                    .url("$baseUrl/device/messages/ack")
+                    .header("Authorization", "Bearer $token")
+                    .post(body.toString().toRequestBody(jsonType))
+                    .build()
+                client.newCall(req).execute().use { }
             }
         }
 

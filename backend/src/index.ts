@@ -316,7 +316,7 @@ app.get('/device/config', async (c) => {
   });
 });
 
-// 5b. GET /device/messages (Active broadcasts for ALL or this device)
+// 5b. GET /device/messages (Active broadcasts for ALL or this device, respecting ONCE vs CONTINUOUS)
 app.get('/device/messages', async (c) => {
   const device = await authenticateDevice(c.req.header('Authorization'));
   if (!device) return c.json({ error: 'Unauthorized' }, 401);
@@ -324,15 +324,82 @@ app.get('/device/messages', async (c) => {
   const nowIso = new Date().toISOString();
   const { data: messages } = await supabase
     .from('device_messages')
-    .select('id, title, body, target_type, duration_seconds, created_at, expires_at')
+    .select('id, title, body, target_type, duration_seconds, display_mode, created_at, expires_at')
     .eq('tenant_id', device.tenant_id)
     .eq('is_active', true)
     .or(`target_type.eq.ALL,device_id.eq.${device.id}`)
     .order('created_at', { ascending: false })
     .limit(10);
 
-  const valid = (messages || []).filter((m) => !m.expires_at || m.expires_at > nowIso);
+  const { data: views } = await supabase
+    .from('device_message_views')
+    .select('message_id, last_viewed_at')
+    .eq('device_id', device.id);
+
+  const viewMap = new Map((views || []).map((v) => [v.message_id, v.last_viewed_at]));
+  const nowMs = Date.now();
+
+  const valid = (messages || []).filter((m) => {
+    if (m.expires_at && m.expires_at <= nowIso) return false;
+    const lastViewed = viewMap.get(m.id);
+    if (m.display_mode === 'ONCE' && lastViewed) return false;
+    if (m.display_mode === 'CONTINUOUS' && lastViewed) {
+      // 60s cooldown between continuous displays
+      if (nowMs - new Date(lastViewed).getTime() < 60_000) return false;
+    }
+    return true;
+  });
+
   return c.json({ messages: valid });
+});
+
+// 5b-ack. POST /device/messages/ack (Persist per-device message view in Supabase)
+app.post('/device/messages/ack', async (c) => {
+  const device = await authenticateDevice(c.req.header('Authorization'));
+  if (!device) return c.json({ error: 'Unauthorized' }, 401);
+
+  const body = await c.req.json().catch(() => ({}));
+  const messageId = String(body.message_id || '').trim();
+  if (!messageId) return c.json({ error: 'message_id is required' }, 400);
+
+  const { data: msg } = await supabase
+    .from('device_messages')
+    .select('id, tenant_id, target_type, device_id, is_active')
+    .eq('id', messageId)
+    .single();
+
+  if (
+    !msg ||
+    msg.tenant_id !== device.tenant_id ||
+    !msg.is_active ||
+    (msg.target_type === 'DEVICE' && msg.device_id !== device.id)
+  ) {
+    return c.json({ error: 'Forbidden: invalid or unauthorized message_id' }, 403);
+  }
+
+  const { data: existing } = await supabase
+    .from('device_message_views')
+    .select('id, view_count')
+    .eq('message_id', messageId)
+    .eq('device_id', device.id)
+    .single();
+
+  if (existing) {
+    await supabase
+      .from('device_message_views')
+      .update({ last_viewed_at: new Date().toISOString(), view_count: existing.view_count + 1 })
+      .eq('id', existing.id);
+  } else {
+    await supabase.from('device_message_views').insert({
+      message_id: messageId,
+      device_id: device.id,
+      first_viewed_at: new Date().toISOString(),
+      last_viewed_at: new Date().toISOString(),
+      view_count: 1,
+    });
+  }
+
+  return c.json({ ok: true });
 });
 
 // 5c. GET /device/apps (Allowed, blocked and favorite app policies)
