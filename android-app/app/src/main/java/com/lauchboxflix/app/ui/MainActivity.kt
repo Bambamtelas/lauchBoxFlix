@@ -1,8 +1,10 @@
 package com.lauchboxflix.app.ui
 
 import android.app.role.RoleManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.net.Uri
@@ -149,22 +151,11 @@ fun LauchBoxFlixApp(licenseManager: LicenseManager, apiClient: ApiClient) {
         apiClient.syncInstalledApps(token, installedList)
         apiClient.fetchAppPolicies(token).onSuccess { policies -> appPolicies = policies }
         apiClient.fetchStoreApps(token).onSuccess { apps -> storeApps = apps }
-        apiClient.fetchMessages(token).onSuccess { msgs ->
-            val nextMsg = msgs.firstOrNull {
-                it.displayMode == "CONTINUOUS" || it.id !in shownMessageIds
-            }
-            if (nextMsg != null && activeMessage == null) {
-                if (nextMsg.displayMode == "ONCE") shownMessageIds.add(nextMsg.id)
-                if (Settings.canDrawOverlays(context)) {
-                    val svc = Intent(context, MessageOverlayService::class.java).apply {
-                        putExtra("title", nextMsg.title)
-                        putExtra("body", nextMsg.body)
-                        putExtra("duration_seconds", nextMsg.durationSeconds)
-                    }
-                    runCatching { context.startService(svc) }.onSuccess {
-                        apiClient.ackMessage(token, nextMsg.id)
-                    }
-                } else {
+        if (!Settings.canDrawOverlays(context)) {
+            apiClient.fetchMessages(token).onSuccess { msgs ->
+                val nextMsg = msgs.firstOrNull { it.id !in shownMessageIds }
+                if (nextMsg != null && activeMessage == null) {
+                    shownMessageIds.add(nextMsg.id)
                     activeMessage = nextMsg
                     apiClient.ackMessage(token, nextMsg.id)
                 }
@@ -191,9 +182,30 @@ fun LauchBoxFlixApp(licenseManager: LicenseManager, apiClient: ApiClient) {
     }
 
     LaunchedEffect(Unit) {
+        if (!isDefaultLauncher(context)) {
+            (context as? ComponentActivity)?.let { requestDefaultLauncher(it) }
+        }
+    }
+
+    LaunchedEffect(Unit) {
         while (true) {
             syncWithServer()
             delay(30_000L)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        val screenOnReceiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_SCREEN_ON) {
+                    shownMessageIds.clear()
+                    scope.launch { syncWithServer() }
+                }
+            }
+        }
+        context.registerReceiver(screenOnReceiver, IntentFilter(Intent.ACTION_SCREEN_ON))
+        onDispose {
+            runCatching { context.unregisterReceiver(screenOnReceiver) }
         }
     }
 
@@ -568,6 +580,12 @@ fun LoungeHomeScreen(
     var bannerIndex by remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
+        if (!isDefaultLauncher(context)) {
+            (context as? ComponentActivity)?.let { requestDefaultLauncher(it) }
+        }
+    }
+
+    LaunchedEffect(Unit) {
         val fmt = SimpleDateFormat("dd/MM/yyyy  •  HH:mm", Locale("pt", "BR")).apply {
             timeZone = TimeZone.getTimeZone("America/Fortaleza")
         }
@@ -761,6 +779,54 @@ fun LoungeHomeScreen(
                     text = "Selecionar →",
                     color = accentColor,
                     fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        if (!Settings.canDrawOverlays(context)) {
+            Spacer(modifier = Modifier.height(10.dp))
+            var overlayFocused by remember { mutableStateOf(false) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        if (overlayFocused) accentColor.copy(alpha = 0.2f) else Color(0xFF141418),
+                        RoundedCornerShape(14.dp)
+                    )
+                    .border(
+                        width = if (overlayFocused) 2.dp else 1.dp,
+                        color = if (overlayFocused) accentColor else Color(0xFF27272A),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    .onFocusChanged { overlayFocused = it.isFocused }
+                    .focusable()
+                    .clickable {
+                        val overlayIntent = Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                        val fallbackIntent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                        runCatching { context.startActivity(overlayIntent) }
+                            .onFailure { runCatching { context.startActivity(fallbackIntent) } }
+                    }
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Permitir exibir comunicados sobre outros apps",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Ativar →",
+                    color = accentColor,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
             }

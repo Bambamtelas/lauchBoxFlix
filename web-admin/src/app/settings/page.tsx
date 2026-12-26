@@ -175,9 +175,12 @@ export default function SettingsPage() {
         <form onSubmit={handleSave} className="space-y-6 rounded-2xl border border-zinc-800/80 bg-[#141418] p-6">
           <div className="grid gap-6 md:grid-cols-2">
             <div>
-              <label className="mb-2 block text-xs font-medium uppercase text-zinc-400">
+              <label className="mb-1 block text-xs font-medium uppercase text-zinc-400">
                 Logotipo da Plataforma
               </label>
+              <p className="mb-2 text-[11px] text-zinc-500">
+                Tamanho recomendado: 400 x 120 px (PNG transparente)
+              </p>
               <div className="flex items-center gap-3">
                 <input
                   type="text"
@@ -200,9 +203,12 @@ export default function SettingsPage() {
             </div>
 
             <div>
-              <label className="mb-2 block text-xs font-medium uppercase text-zinc-400">
+              <label className="mb-1 block text-xs font-medium uppercase text-zinc-400">
                 Imagem de Fundo (TV Box)
               </label>
+              <p className="mb-2 text-[11px] text-zinc-500">
+                Tamanho recomendado: 1920 x 1080 px (Full HD 16:9, JPG ou PNG)
+              </p>
               <div className="flex items-center gap-3">
                 <input
                   type="text"
@@ -284,7 +290,10 @@ export default function SettingsPage() {
           </div>
 
           <div className="border-t border-zinc-800 pt-5">
-            <h3 className="mb-3 text-sm font-semibold text-white">Banners Rotativos (até 3)</h3>
+            <h3 className="mb-1 text-sm font-semibold text-white">Banners Rotativos (até 3)</h3>
+            <p className="mb-3 text-[11px] text-zinc-500">
+              Tamanho recomendado: 1280 x 360 px ou 1600 x 450 px (formato horizontal, JPG ou PNG)
+            </p>
             <div className="grid gap-3 md:grid-cols-3">
               {[0, 1, 2].map((idx) => (
                 <div key={idx}>

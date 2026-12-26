@@ -12,8 +12,8 @@ android {
         applicationId = "com.lauchboxflix.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.1.7"
+        versionCode = 13
+        versionName = "1.2.0"
 
         buildConfigField("String", "API_BASE_URL", "\"https://lauch-boxflix-api.shardweb.app\"")
     }

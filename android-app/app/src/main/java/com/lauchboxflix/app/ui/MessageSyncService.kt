@@ -102,11 +102,9 @@ class MessageSyncService : Service() {
                 val token = licenseManager.getDeviceToken()
                 if (token != null && Settings.canDrawOverlays(this@MessageSyncService)) {
                     apiClient.fetchMessages(token).onSuccess { msgs ->
-                        val nextMsg = msgs.firstOrNull {
-                            it.displayMode == "CONTINUOUS" || it.id !in shownOnceIds
-                        }
+                        val nextMsg = msgs.firstOrNull { it.id !in shownOnceIds }
                         if (nextMsg != null) {
-                            if (nextMsg.displayMode == "ONCE") shownOnceIds.add(nextMsg.id)
+                            shownOnceIds.add(nextMsg.id)
                             val svc = Intent(this@MessageSyncService, MessageOverlayService::class.java).apply {
                                 putExtra("title", nextMsg.title)
                                 putExtra("body", nextMsg.body)

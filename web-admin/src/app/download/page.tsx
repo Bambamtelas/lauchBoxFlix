@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import type { AppVersion } from '@/types/database';
-import { Tv, Download, ShieldCheck, Smartphone } from 'lucide-react';
+import { Tv, Download, ShieldCheck, Smartphone, X } from 'lucide-react';
 
 export default function PublicDownloadPage() {
   const [latest, setLatest] = useState<AppVersion | null>(null);
@@ -28,6 +29,13 @@ export default function PublicDownloadPage() {
       <div className="pointer-events-none absolute -top-40 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-[#E50914]/20 blur-[150px]" />
 
       <div className="relative z-10 w-full max-w-2xl rounded-3xl border border-zinc-800/80 bg-[#141418]/95 p-8 text-center shadow-2xl sm:p-12">
+        <Link
+          href="/"
+          title="Voltar ao Painel"
+          className="absolute right-5 top-5 rounded-xl border border-zinc-800 bg-[#0A0A0C] p-2 text-zinc-400 transition hover:border-zinc-700 hover:text-white"
+        >
+          <X className="h-5 w-5" />
+        </Link>
         <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#E50914] shadow-lg shadow-[#E50914]/30">
           <Tv className="h-8 w-8 text-white" />
         </div>
