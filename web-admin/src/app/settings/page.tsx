@@ -129,6 +129,34 @@ export default function SettingsPage() {
     setSettings({ ...settings, [field]: urlData.publicUrl });
   };
 
+  const handleUploadBanner = async (file: File, idx: number) => {
+    if (!settings) return;
+    const supabase = createClient();
+    const tenantId = await getMyTenantId(supabase);
+    if (!tenantId) {
+      alert('Tenant não identificado.');
+      return;
+    }
+    const ext = file.name.split('.').pop();
+    const path = `tenants/${tenantId}/branding/banner-${idx + 1}-${Date.now()}.${ext}`;
+    const { error } = await supabase.storage
+      .from('lauch-boxflix-assets')
+      .upload(path, file, { upsert: true });
+
+    if (error) {
+      alert('Erro ao enviar banner: ' + error.message);
+      return;
+    }
+
+    const { data: urlData } = supabase.storage
+      .from('lauch-boxflix-assets')
+      .getPublicUrl(path);
+
+    const next = [...(settings.banner_urls || ['', '', ''])];
+    next[idx] = urlData.publicUrl;
+    setSettings({ ...settings, banner_urls: next.filter((u) => u && u.trim() !== '') });
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!settings) return;
@@ -297,18 +325,30 @@ export default function SettingsPage() {
             <div className="grid gap-3 md:grid-cols-3">
               {[0, 1, 2].map((idx) => (
                 <div key={idx}>
-                  <label className="mb-1 block text-xs text-zinc-400">Banner {idx + 1} (URL)</label>
-                  <input
-                    type="text"
-                    value={(settings.banner_urls || [])[idx] || ''}
-                    onChange={(e) => {
-                      const next = [...(settings.banner_urls || ['', '', ''])];
-                      next[idx] = e.target.value;
-                      setSettings({ ...settings, banner_urls: next.filter((u) => u.trim() !== '') });
-                    }}
-                    placeholder="https://..."
-                    className="w-full rounded-xl border border-zinc-800 bg-[#0A0A0C] px-3 py-2 text-sm text-white outline-none focus:border-[#E50914]"
-                  />
+                  <label className="mb-1 block text-xs text-zinc-400">Banner {idx + 1} (URL ou Upload)</label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={(settings.banner_urls || [])[idx] || ''}
+                      onChange={(e) => {
+                        const next = [...(settings.banner_urls || ['', '', ''])];
+                        next[idx] = e.target.value;
+                        setSettings({ ...settings, banner_urls: next.filter((u) => u.trim() !== '') });
+                      }}
+                      placeholder="https://..."
+                      className="min-w-0 flex-1 rounded-xl border border-zinc-800 bg-[#0A0A0C] px-3 py-2 text-sm text-white outline-none focus:border-[#E50914]"
+                    />
+                    <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs font-semibold text-white hover:bg-zinc-700">
+                      <Upload className="h-3.5 w-3.5" />
+                      Enviar
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => e.target.files?.[0] && handleUploadBanner(e.target.files[0], idx)}
+                      />
+                    </label>
+                  </div>
                 </div>
               ))}
             </div>
