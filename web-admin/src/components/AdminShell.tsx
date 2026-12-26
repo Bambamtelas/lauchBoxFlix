@@ -126,6 +126,40 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const whatsappUrl =
     'https://wa.me/5585996079396?text=Ol%C3%A1!%20Meu%20teste%20do%20LAUCH%20BOX%20FLIX%20terminou.%20Gostaria%20de%20solicitar%20a%20ativa%C3%A7%C3%A3o%20vital%C3%ADcia.';
 
+  if (isExpired) {
+    return (
+      <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#0A0A0C] px-4 text-white">
+        <div className="pointer-events-none absolute -top-40 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-[#E50914]/20 blur-[140px]" />
+        <div className="relative z-10 w-full max-w-md rounded-2xl border border-[#E50914]/50 bg-[#141418] p-8 text-center shadow-2xl">
+          <img src="/logo.png" alt="LAUCH BOX FLIX" className="mx-auto mb-5 h-16 w-auto object-contain" />
+          <div className="mb-3 inline-flex rounded-full border border-[#E50914]/40 bg-[#E50914]/15 px-3 py-1 text-xs font-bold uppercase tracking-wider text-[#E50914]">
+            Teste Encerrado
+          </div>
+          <h1 className="text-xl font-bold text-white">Seu período gratuito de 8 horas terminou</h1>
+          <p className="mt-2 text-sm text-zinc-400">
+            Todos os seus dados e dispositivos foram preservados. Entre em contato pelo WhatsApp para solicitar a ativação vitalícia da sua conta.
+          </p>
+          <a
+            href={whatsappUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-sm font-bold text-white shadow-lg transition hover:bg-emerald-500"
+          >
+            <MessageCircle className="h-4 w-4" />
+            Ativar pelo WhatsApp (85 99607-9396)
+          </a>
+          <button
+            onClick={handleLogout}
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-[#0A0A0C] py-2.5 text-sm font-medium text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
+          >
+            <LogOut className="h-4 w-4" />
+            Sair da Conta
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-screen bg-[#0A0A0C] text-white">
       {/* Mobile Header */}
